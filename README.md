@@ -5,6 +5,27 @@ Analog Clock using OpenGL and FreeGlut for Windows and Linux
 I've always been fascinated by analog clocks and found one that I liked very much at: https://github.com/yagudaev/analog-clock
 The code there hasn't been maintained in 1.5 decades and it had two major problems and another minor problem.  Firstly, it had a memory leak and would cause ~300KB of system memory to be allocated every second causing a total system crash if you left the clock running for several hours.  Second, it spiked CPU utilization at 100%.  And lastly, when resizing the clock's window, the clock wouldn't resize/rescale with the window.  I've fixed these problems and provided versions for Windows using MSYS2 and Linux.
 
+![The clock, showing Thursday, December 24, at 10:09](docs/clock.png)
 
-<img width="746" height="687" alt="image" src="https://github.com/user-attachments/assets/72c85d9b-3029-4f7b-b75f-38757f20beca" />
+## The dial
 
+The clock has the dial, hands and moon disc of the Urban Jürgensen Perpetual Calendar watch face, made by Baris Kazak for WatchMaker. Everything on it follows the computer's local date and time:
+
+- **Hours and minutes** in the middle.
+- **Small seconds**: the blue hand of the lower dial.
+- **Date**: the golden hand of the lower dial, from 1 to 31. It knows how long each month is, leap years included.
+- **Day of the week** in the left window, and **month** in the right one.
+- **Moon phase** at the top. The moon is in the middle of the opening at full moon and behind the clouds at new moon. It is worked out from the positions of the Moon and the Sun, and is right to within a few minutes.
+
+## Using it
+
+- Resize the window as you like: the pictures are fitted again to every size, so they stay sharp.
+- Click the clock to take the window's border away, and click it again to bring the border back. Without the border, drag the clock to move it.
+- Press Esc to quit.
+- To see what the clock shows at another time, start it with one: `AnalogClock --time "2028-02-29 23:59:50"`
+
+## Building it
+
+See the README in the [Windows](Windows/README.txt) and [Linux](Linux/README.txt) folders. `make test` in either one checks the calendar, the hands and the moon against known dates.
+
+The pictures were made from the watch face's own by [tools/make_graphics.py](tools/make_graphics.py).
