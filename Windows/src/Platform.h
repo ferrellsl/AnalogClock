@@ -65,6 +65,17 @@ void setRound(double centerX, double centerY, double radius);
 /** Makes the window a plain rectangle again. */
 void setRectangular();
 
+#ifdef _WIN32
+/**
+ * Shows one of Windows' own menus at the mouse: unlike freeglut's, its text
+ * has the size that is set for the screen. A tab in an item puts what follows
+ * at the right.
+ * @param whileOpen called often until the menu closes, to keep the clock going
+ * @return which item was chosen, counted from 0; -1 for none
+ */
+int chooseFromMenu(const char *const items[], int count, void (*whileOpen)());
+#endif
+
 /** Where the mouse is, and where the window is, on the screen. */
 void mousePosition(int &x, int &y);
 void windowPosition(int &x, int &y);

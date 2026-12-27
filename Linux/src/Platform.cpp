@@ -276,6 +276,30 @@ void moveWindow(int x, int y)
 	SetWindowPos(clockWindow(), NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+static void (*keepGoing)() = NULL;
+
+static void CALLBACK menuTimer(HWND, UINT, UINT_PTR, DWORD)
+{
+	keepGoing();
+}
+
+int chooseFromMenu(const char *const items[], int count, void (*whileOpen)())
+{
+	HWND window = clockWindow();
+	HMENU menu = CreatePopupMenu();
+	for (int i = 0; i < count; i++)
+		AppendMenuA(menu, MF_STRING, i + 1, items[i]);
+	POINT at = { 0, 0 };
+	GetCursorPos(&at);
+	SetForegroundWindow(window);    // (or a click elsewhere would not close it)
+	keepGoing = whileOpen;
+	const UINT_PTR timer = SetTimer(NULL, 0, 30, menuTimer);    // (freeglut's timers wait meanwhile)
+	const int chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, at.x, at.y, 0, window, NULL);
+	KillTimer(NULL, timer);
+	DestroyMenu(menu);
+	return chosen - 1;
+}
+
 bool isMaximized()
 {
 	return IsZoomed(clockWindow());

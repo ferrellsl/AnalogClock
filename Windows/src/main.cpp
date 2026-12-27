@@ -396,11 +396,23 @@ static void keyboard(unsigned char key, int, int)
 }
 
 /** The menu of the right mouse button does what the keys do. */
-static void menu(int key)
+static const char MENU_KEYS[] = { 'L', 'A' };
+
+#ifdef _WIN32
+static void showMenu()
+{
+	static const char *const ITEMS[] = { "&Enter location...\tL", "&Find location automatically\tA" };
+	const int chosen = chooseFromMenu(ITEMS, 2, display);
+	if (chosen >= 0)
+		keyboard(MENU_KEYS[chosen], 0, 0);
+}
+#else
+static void menu(int chosen)
 {
 	glutSetWindow(window);
-	keyboard((unsigned char) key, 0, 0);
+	keyboard(MENU_KEYS[chosen], 0, 0);
 }
+#endif
 
 // A click on the clock takes the window's border away, and the next one puts
 // it back. Without a border there is no title bar to move the window by, so
@@ -413,6 +425,10 @@ static int startX, startY;                  // where the window was then
 
 static void mouse(int button, int state, int x, int y)
 {
+#ifdef _WIN32
+	if (button == GLUT_RIGHT_BUTTON && state == GLUT_UP)
+		showMenu();
+#endif
 	if (button != GLUT_LEFT_BUTTON)
 		return;
 	if (state == GLUT_DOWN)
@@ -506,10 +522,12 @@ int main(int argc, char *argv[])
 	glutKeyboardFunc(keyboard);
 	glutMouseFunc(mouse);
 	glutMotionFunc(motion);
+#ifndef _WIN32
 	glutCreateMenu(menu);
-	glutAddMenuEntry("Enter location...    L", 'L');
-	glutAddMenuEntry("Find location automatically    A", 'A');
+	glutAddMenuEntry("Enter location...    L", 0);
+	glutAddMenuEntry("Find location automatically    A", 1);
 	glutAttachMenu(GLUT_RIGHT_BUTTON);
+#endif
 	startLocation();
 	clockAnimation(0);
 	glutMainLoop();
