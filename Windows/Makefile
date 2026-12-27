@@ -3,7 +3,7 @@ CXXFLAGS = -O2 -Wall -Wextra -std=c++11
 EXECUTABLE = AnalogClock
 OUTDIR = Debug
 # (the compiler's own libraries go into the program: only freeglut's DLL is needed beside it)
-LDFLAGS = -s -mwindows -static -l:libfreeglut.dll.a -lglu32 -lopengl32 -lgdi32
+LDFLAGS = -s -mwindows -static -l:libfreeglut.dll.a -lglu32 -lopengl32 -lgdi32 -ldwmapi
 
 SOURCES = main.cpp Sprite.cpp ImageLoader.cpp Complications.cpp Platform.cpp
 OBJECTS = $(addprefix $(OUTDIR)/, $(SOURCES:.cpp=.o) app.o)

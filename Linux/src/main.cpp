@@ -45,6 +45,11 @@ static const int INITIAL_WINDOW_SIZE = 640;     // on a screen set to 100%
 static const int FRAME_MS = 16;             // while the seconds hand is moving
 static const int RESIZE_SETTLED_MS = 120;   // how long after the last change of size
 
+// The outer edge of the bezel
+static const double CLOCK_RADIUS = 293.0;
+static const double CLOCK_CENTER_Y = 2.0;   // (down)
+
+static bool bordered = true;                // no border: the window is as round as the clock
 static int windowWidth, windowHeight;
 static int resizes = 0;                     // how many times the size has changed
 static long long clockOffsetMs = 0;         // from the computer's clock (--time)
@@ -149,6 +154,10 @@ static void display()
 	sprites[MINUTE_HAND_SHADOW]->setAngle(c.minuteHand);
 	sprites[MINUTE_HAND]->setAngle(c.minuteHand);
 
+	if (bordered)
+		glClearColor(1.0, 1.0, 1.0, 1.0);
+	else
+		glClearColor(0.0, 0.0, 0.0, 0.0);
 	glClear(GL_COLOR_BUFFER_BIT);
 	drawBackplate();
 	for (int i = 0; i < PARTS; i++)
@@ -165,6 +174,18 @@ static void resizeSettled(int resize)
 		prepareSprites();
 		glutPostRedisplay();
 	}
+}
+
+/** Gives the window its shape: that of the clock, when it has no border. */
+static void shapeWindow()
+{
+	const double scale = dialPixels() / DIAL_UNITS;
+	if (bordered)
+		setRectangular();
+	else
+		setRound((windowWidth - dialPixels()) / 2 + dialPixels() / 2.0,
+				windowHeight - (windowHeight - dialPixels()) / 2 - dialPixels() / 2.0 + CLOCK_CENTER_Y * scale,
+				CLOCK_RADIUS * scale);
 }
 
 static void reshape(int w, int h)
@@ -185,6 +206,8 @@ static void reshape(int w, int h)
 	glMatrixMode(GL_MODELVIEW);
 	glLoadIdentity();
 
+	if (!bordered)
+		shapeWindow();
 	glutTimerFunc(RESIZE_SETTLED_MS, resizeSettled, ++resizes);
 }
 
@@ -193,7 +216,6 @@ static void init()
 	glDisable(GL_DEPTH_TEST);
 	glDisable(GL_LIGHTING);
 	glDisable(GL_DITHER);
-	glClearColor(1.0, 1.0, 1.0, 0.0);
 	glShadeModel(GL_FLAT);
 
 	// The pictures can be beside the program, or in the graphics folder.
@@ -257,10 +279,8 @@ static void keyboard(unsigned char key, int, int)
 // A click on the clock takes the window's border away, and the next one puts
 // it back. Without a border there is no title bar to move the window by, so
 // then it can be dragged by the clock itself.
-static const double CLOCK_RADIUS = 293.0;   // to the outer edge of the bezel
 static const int DRAG_PIXELS = 5;           // moving less than this is still a click
 
-static bool bordered = true;
 static bool pressed = false, dragging = false;
 static int pressX, pressY;                  // where the mouse button went down, on the screen
 static int startX, startY;                  // where the window was then
@@ -283,7 +303,12 @@ static void mouse(int button, int state, int x, int y)
 		if (!dragging)
 		{
 			bordered = !bordered;
+			if (bordered)
+				shapeWindow();
+			display();          // (first, so that no white shows for a moment)
 			setBorder(bordered);
+			if (!bordered)
+				shapeWindow();
 		}
 	}
 }
@@ -344,7 +369,7 @@ int main(int argc, char *argv[])
 		size = std::min(size, screenHeight * 8 / 10);
 	windowWidth = windowHeight = size;
 
-	glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGBA);
+	glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGBA | GLUT_ALPHA);
 	glutInitWindowSize(windowWidth, windowHeight);
 	glutInitWindowPosition(100, 100);
 	glutCreateWindow("Analog Clock");

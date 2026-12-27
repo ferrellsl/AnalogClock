@@ -20,7 +20,7 @@ The clock has the dial, hands and moon disc of the Urban Jürgensen Perpetual Ca
 ## Using it
 
 - Resize the window as you like: the pictures are fitted again to every size, so they stay sharp.
-- Click the clock to take the window's border away, and click it again to bring the border back. Without the border, drag the clock to move it.
+- Click the clock to take the window's border away and leave only the round clock, and click it again to bring the border back. Without the border, drag the clock to move it.
 - Press Esc to quit.
 - To see what the clock shows at another time, start it with one: `AnalogClock --time "2028-02-29 23:59:50"`
 

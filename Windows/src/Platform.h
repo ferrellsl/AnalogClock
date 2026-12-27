@@ -43,6 +43,13 @@ void showError(const std::string &message);
  *  inside keeps its size and its place on the screen. */
 void setBorder(bool border);
 
+/** Makes the window round, so that nothing is seen (or can be clicked) outside
+ *  this circle inside it, in pixels from its top left. */
+void setRound(double centerX, double centerY, double radius);
+
+/** Makes the window a plain rectangle again. */
+void setRectangular();
+
 /** Where the mouse is, and where the window is, on the screen. */
 void mousePosition(int &x, int &y);
 void windowPosition(int &x, int &y);

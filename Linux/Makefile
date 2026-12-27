@@ -2,7 +2,7 @@ CXX = g++
 CXXFLAGS = -O2 -Wall -Wextra -std=c++11
 EXECUTABLE = AnalogClock
 OUTDIR = Debug
-LDFLAGS = -lglut -lGLU -lGL -lX11
+LDFLAGS = -lglut -lGLU -lGL -lX11 -lXext
 
 SOURCES = main.cpp Sprite.cpp ImageLoader.cpp Complications.cpp Platform.cpp
 OBJECTS = $(addprefix $(OUTDIR)/, $(SOURCES:.cpp=.o))

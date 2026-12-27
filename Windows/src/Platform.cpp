@@ -26,6 +26,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <dwmapi.h>
 
 void preparePlatform()
 {
@@ -91,6 +92,36 @@ void setBorder(bool border)
 			SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+/** Should Windows let what is behind the window show through, as far as the
+ *  picture's own alpha says? (An empty "blur" region is how to ask for that.) */
+static void setSeeThrough(HWND window, bool on)
+{
+	DWM_BLURBEHIND blur = DWM_BLURBEHIND();
+	blur.dwFlags = DWM_BB_ENABLE | DWM_BB_BLURREGION;
+	blur.fEnable = on;
+	blur.hRgnBlur = CreateRectRgn(0, 0, -1, -1);
+	DwmEnableBlurBehindWindow(window, &blur);
+	DeleteObject(blur.hRgnBlur);
+}
+
+void setRound(double centerX, double centerY, double radius)
+{
+	// The alpha gives the clock a smooth edge. The region is a little wider:
+	// it lets clicks outside the clock go to what is behind it.
+	HWND window = clockWindow();
+	const double r = radius + 1.5;
+	setSeeThrough(window, true);
+	SetWindowRgn(window, CreateEllipticRgn((int) (centerX - r), (int) (centerY - r),
+			(int) (centerX + r) + 2, (int) (centerY + r) + 2), TRUE);     // (Windows keeps the region)
+}
+
+void setRectangular()
+{
+	HWND window = clockWindow();
+	SetWindowRgn(window, NULL, TRUE);
+	setSeeThrough(window, false);
+}
+
 void mousePosition(int &x, int &y)
 {
 	POINT at = { 0, 0 };
@@ -123,6 +154,9 @@ bool isMaximized()
 #include <GL/glx.h>
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
+#include <X11/extensions/shape.h>
+#include <cmath>
+#include <vector>
 
 void preparePlatform()
 {
@@ -157,6 +191,40 @@ void setBorder(bool border)
 	const long ONLY_DECORATIONS = 2, ALL = 1;
 	const long hints[5] = { ONLY_DECORATIONS, 0, border ? ALL : 0, 0, 0 };
 	XChangeProperty(display, window, property, property, 32, PropModeReplace, (const unsigned char *) hints, 5);
+	XFlush(display);
+}
+
+void setRound(double centerX, double centerY, double radius)
+{
+	// One strip for each row of pixels. Just inside the clock's edge, so that
+	// no background shows in the pixels along it.
+	Display *display = glXGetCurrentDisplay();
+	const double r = radius - 0.75;
+	std::vector<XRectangle> rows;
+	for (int y = (int) std::ceil(centerY - r - 0.5); y + 0.5 <= centerY + r; y++)
+	{
+		const double half = std::sqrt(r * r - (y + 0.5 - centerY) * (y + 0.5 - centerY));
+		const int from = (int) std::ceil(centerX - half - 0.5), to = (int) std::floor(centerX + half - 0.5);
+		if (to < from)
+			continue;
+		XRectangle row;
+		row.x = (short) from;
+		row.y = (short) y;
+		row.width = (unsigned short) (to - from + 1);
+		row.height = 1;
+		rows.push_back(row);
+	}
+	if (rows.empty())
+		return;
+	XShapeCombineRectangles(display, glXGetCurrentDrawable(), ShapeBounding, 0, 0,
+			&rows[0], (int) rows.size(), ShapeSet, YXBanded);
+	XFlush(display);
+}
+
+void setRectangular()
+{
+	Display *display = glXGetCurrentDisplay();
+	XShapeCombineMask(display, glXGetCurrentDrawable(), ShapeBounding, 0, 0, None, ShapeSet);
 	XFlush(display);
 }
 

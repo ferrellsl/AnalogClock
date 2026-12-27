@@ -1,5 +1,5 @@
 Install freeglut and the X11 headers on your system first. On Debian and Ubuntu:
-sudo apt install g++ make freeglut3-dev libx11-dev
+sudo apt install g++ make freeglut3-dev libx11-dev libxext-dev
 
 Execute the MAKE command and if the build was successful run:
 ./Debug/AnalogClock
