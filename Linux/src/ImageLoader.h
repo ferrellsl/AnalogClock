@@ -7,7 +7,7 @@
  *  Created on: 2010-08-11
  *      Author: Michael Yagudaev
  *      Copyright: yagudaev.com
- *      Version: $0.1.0$
+ *      Version: $0.1.2$
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License Version 3 as
@@ -22,52 +22,75 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
+ * ---------------------------------------------------------------------
+ * FIX (MSYS2/MinGW compile error: "conflicting declaration 'typedef long
+ * int LONG'"): this header used to define its own LONG/WORD/DWORD/BYTE
+ * typedefs and BITMAPFILEHEADER/BITMAPINFOHEADER/RGBQUAD structs, which
+ * are also names windows.h (pulled in transitively via GL/glut.h on
+ * MSYS2) defines. An earlier attempt guarded these with
+ * "#ifndef _WINDOWS_", but that only works if windows.h happens to be
+ * processed before this header in every translation unit -- a fragile,
+ * include-order-dependent assumption that broke as soon as the order
+ * changed.
+ *
+ * Fix: all Windows-reserved names have been replaced with uniquely
+ * prefixed ones (IL_BYTE, IL_WORD, IL_DWORD, IL_LONG, and
+ * ImgBitmapFileHeader / ImgBitmapInfoHeader / ImgRGBQuad) built on
+ * fixed-width <cstdint> types. These can never collide with windows.h,
+ * regardless of include order, on any platform. ImageLoader.cpp has
+ * been updated to match.
+ * ---------------------------------------------------------------------
  */
 
 #ifndef IMAGELOADER_H_
 #define IMAGELOADER_H_
 
-typedef unsigned char BYTE;
-typedef int LONG;
-typedef unsigned int DWORD;
-typedef unsigned short WORD;
+#include <cstdint>
+
+// Fixed-width types used for BMP parsing. Uniquely named (IL_ prefix) so
+// they can never collide with windows.h's WORD/DWORD/BYTE/LONG, no matter
+// what order headers are included in.
+typedef uint8_t  IL_BYTE;
+typedef int32_t  IL_LONG;
+typedef uint32_t IL_DWORD;
+typedef uint16_t IL_WORD;
 
 //File information header
 //provides general information about the file
-typedef struct __attribute__ ((__packed__)) tagBITMAPFILEHEADER
+typedef struct __attribute__ ((__packed__)) tagImgBitmapFileHeader
 {
-  WORD    bfType;
-  DWORD   bfSize;
-  WORD    bfReserved1;
-  WORD    bfReserved2;
-  DWORD   bfOffBits;
-} BITMAPFILEHEADER, *PBITMAPFILEHEADER;
+  IL_WORD    bfType;
+  IL_DWORD   bfSize;
+  IL_WORD    bfReserved1;
+  IL_WORD    bfReserved2;
+  IL_DWORD   bfOffBits;
+} ImgBitmapFileHeader, *PImgBitmapFileHeader;
 
 //Bitmap information header
 //provides information specific to the image data
-typedef struct __attribute__ ((__packed__)) tagBITMAPINFOHEADER
+typedef struct __attribute__ ((__packed__)) tagImgBitmapInfoHeader
 {
-  DWORD  biSize;
-  LONG   biWidth;
-  LONG   biHeight;
-  WORD   biPlanes;
-  WORD   biBitCount;
-  DWORD  biCompression;
-  DWORD  biSizeImage;
-  DWORD  biXPelsPerMeter;
-  DWORD  biYPelsPerMeter;
-  DWORD  biClrUsed;
-  DWORD  biClrImportant;
-} BITMAPINFOHEADER, *PBITMAPINFOHEADER;
+  IL_DWORD  biSize;
+  IL_LONG   biWidth;
+  IL_LONG   biHeight;
+  IL_WORD   biPlanes;
+  IL_WORD   biBitCount;
+  IL_DWORD  biCompression;
+  IL_DWORD  biSizeImage;
+  IL_DWORD  biXPelsPerMeter;
+  IL_DWORD  biYPelsPerMeter;
+  IL_DWORD  biClrUsed;
+  IL_DWORD  biClrImportant;
+} ImgBitmapInfoHeader, *PImgBitmapInfoHeader;
 
 //Colour palette
-typedef struct __attribute__ ((__packed__)) tagRGBQUAD
+typedef struct __attribute__ ((__packed__)) tagImgRGBQuad
 {
-  BYTE    rgbBlue;
-  BYTE    rgbGreen;
-  BYTE    rgbRed;
-  BYTE    rgbReserved;
-} RGBQUAD;
+  IL_BYTE    rgbBlue;
+  IL_BYTE    rgbGreen;
+  IL_BYTE    rgbRed;
+  IL_BYTE    rgbReserved;
+} ImgRGBQuad;
 
 
 class ImageLoader
@@ -102,15 +125,15 @@ public:
      * Get the alpha channel as an array of bytes
      * @param size The size of the returned array, will return -1 on failure
      */
-    BYTE *getAlpha() const;
+    IL_BYTE *getAlpha() const;
 
     // Getter and setters...
-    LONG getHeight() const
+    IL_LONG getHeight() const
     {
         return height;
     }
 
-    RGBQUAD *getColors() const
+    ImgRGBQuad *getColors() const
     {
         return colors;
     }
@@ -120,29 +143,29 @@ public:
         return loaded;
     }
 
-    BYTE *getPixelData() const
+    IL_BYTE *getPixelData() const
     {
         return pixelData;
     }
 
-    LONG getWidth() const
+    IL_LONG getWidth() const
     {
         return width;
     }
 
 private:
     //variables
-    BITMAPFILEHEADER bmfh;
-    BITMAPINFOHEADER bmih;
-    RGBQUAD *colors;
-    BYTE *pixelData;
+    ImgBitmapFileHeader bmfh;
+    ImgBitmapInfoHeader bmih;
+    ImgRGBQuad *colors;
+    IL_BYTE *pixelData;
     bool loaded;
-    LONG width;
-    LONG height;
-    WORD bpp;
+    IL_LONG width;
+    IL_LONG height;
+    IL_WORD bpp;
 
     //methods
     void reset(void);
-    bool fixPadding(BYTE const * const tempPixelData, DWORD size);
+    bool fixPadding(IL_BYTE const * const tempPixelData, IL_DWORD size);
 };
 #endif /* IMAGELOADER_H_ */

@@ -1,23 +1,35 @@
-CC=g++
-CFLAGS= -g -c -Wall
+CXX = g++
+CXXFLAGS = -O2 -Wall -Wextra -std=c++11
 EXECUTABLE = AnalogClock
 OUTDIR = Debug
-LDFLAGS = -mwindows -lfreeglut -lglu32 -lopengl32
+# (the compiler's own libraries go into the program: only freeglut's DLL is needed beside it)
+LDFLAGS = -s -mwindows -static -l:libfreeglut.dll.a -lglu32 -lopengl32 -lgdi32
 
-SOURCES = main.cpp \
-		  Sprite.cpp ImageLoader.cpp
+SOURCES = main.cpp Sprite.cpp ImageLoader.cpp Complications.cpp Platform.cpp
+OBJECTS = $(addprefix $(OUTDIR)/, $(SOURCES:.cpp=.o) app.o)
+GRAPHICS = $(patsubst graphics/%, $(OUTDIR)/%, $(wildcard graphics/*.bmp))
 
-OBJECTS = $(SOURCES:.cpp=.o)
-
-all: $(OUTDIR)/$(EXECUTABLE)
+all: $(OUTDIR)/$(EXECUTABLE).exe $(GRAPHICS)
 	@echo built $(EXECUTABLE) successfully!
-	
-$(OUTDIR)/$(EXECUTABLE): $(OBJECTS)
-	$(CC) $(addprefix $(OUTDIR)/, $(OBJECTS)) -o $@ $(LDFLAGS)
 
-%.o:
-	$(CC) $(CFLAGS) src/$*.cpp -o $(OUTDIR)/$@
-	
+$(OUTDIR)/$(EXECUTABLE).exe: $(OBJECTS)
+	$(CXX) $(OBJECTS) -o $@ $(LDFLAGS)
+
+$(OUTDIR)/%.o: src/%.cpp $(wildcard src/*.h)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(OUTDIR)/app.o: app.rc graphics/clock.ico
+	windres app.rc $@
+
+$(OUTDIR)/%.bmp: graphics/%.bmp
+	cp $< $@
+
+# Checks the calendar, the hands and the moon against known dates
+test: ../tests/test_complications.cpp src/Complications.cpp src/Complications.h
+	$(CXX) $(CXXFLAGS) -static -Isrc ../tests/test_complications.cpp src/Complications.cpp -o $(OUTDIR)/test_complications.exe
+	./$(OUTDIR)/test_complications.exe
+
 clean:
-	rm -rf $(OUTDIR)/*o $(OUTDIR)/$(EXECUTABLE)
+	rm -f $(OUTDIR)/*.o $(OUTDIR)/$(EXECUTABLE).exe $(OUTDIR)/test_complications.exe
 
+.PHONY: all test clean

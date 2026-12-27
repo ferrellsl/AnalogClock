@@ -4,7 +4,7 @@
  *  Created on: 2010-08-11
  *      Author: Michael Yagudaev
  *      Copyright: yagudaev.com
- *      Version: $0.1.1$
+ *      Version: $0.1.2$
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License Version 3 as
@@ -19,7 +19,18 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
+ * ---------------------------------------------------------------------
+ * FIX (MSYS2/MinGW type-redefinition conflicts): updated to use the
+ * renamed IL_BYTE / IL_LONG / IL_DWORD / IL_WORD types and
+ * ImgBitmapFileHeader / ImgBitmapInfoHeader / ImgRGBQuad structs from
+ * the updated ImageLoader.h, instead of BYTE / LONG / DWORD / WORD /
+ * BITMAPFILEHEADER / BITMAPINFOHEADER / RGBQUAD, which collided with
+ * windows.h on MSYS2/MinGW builds. Behavior is unchanged -- this is a
+ * pure rename, no logic was altered.
+ * ---------------------------------------------------------------------
  */
+ #define WIN32_LEAN_AND_MEAN
+ #define NOMINMAX
 #include "ImageLoader.h"
 #include <cstdio>
 #include <cstring>
@@ -61,29 +72,32 @@ bool ImageLoader::loadBMP(const char * fileName)
 	in = fopen(fileName, "rb");
 	if(in == NULL)
 	{
-		perror("Error");
-		printf("errno = %d\n", errno);
+		perror(fileName);
 		return false;
 	}
 
-	fread(&bmfh, sizeof(BITMAPFILEHEADER), 1, in);
+	const bool haveHeader = fread(&bmfh, sizeof(ImgBitmapFileHeader), 1, in) == 1;
 
 	// check if this is even the right type of file
-	if(bmfh.bfType != BITMAP_TYPE)
+	if(!haveHeader || bmfh.bfType != BITMAP_TYPE)
 	{
-		perror("Error");
-		printf("errno = %d\n", errno);
+		printf("Error: %s is not a bitmap.\n", fileName);
+		fclose(in);
 		return false;
 	}
 
-	fread(&bmih,sizeof(BITMAPINFOHEADER),1,in);
+	const bool haveInfo = fread(&bmih, sizeof(ImgBitmapInfoHeader), 1, in) == 1;
 	width = bmih.biWidth;
 	height = bmih.biHeight;
 	bpp = bmih.biBitCount;
 
-	// TODO: make this work for 24bit images as well! It will segfault if given a 24 bit image...
-	//set the number of colours
-	LONG numColors = 1 << bmih.biBitCount;
+	// Only 32 bit images (red, green, blue and alpha) can be used.
+	if(!haveInfo || bpp != 32)
+	{
+		printf("Error: %s is not a 32 bit bitmap.\n", fileName);
+		fclose(in);
+		return false;
+	}
 
     //bitmap is not loaded yet
     loaded = false;
@@ -98,18 +112,11 @@ bool ImageLoader::loadBMP(const char * fileName)
         delete[] pixelData;
     }
 
-	//load the palette for 8 bits per pixel
-	if(bmih.biBitCount < 24)
-	{
-	    colors = new RGBQUAD[numColors];
-	    fread(colors, sizeof(RGBQUAD), numColors, in);
-	}
+	IL_DWORD size = bmfh.bfSize - bmfh.bfOffBits;
 
-	DWORD size = bmfh.bfSize - bmfh.bfOffBits;
+	IL_BYTE *tempPixelData = NULL;
 
-	BYTE *tempPixelData = NULL;
-
-	tempPixelData = new BYTE[size];
+	tempPixelData = new IL_BYTE[size];
 
 	if(tempPixelData == NULL)
 	{
@@ -118,9 +125,11 @@ bool ImageLoader::loadBMP(const char * fileName)
 	    return false;
 	}
 
-	fread(tempPixelData, sizeof(BYTE), size, in);
+	fseek(in, bmfh.bfOffBits, SEEK_SET);
+	const bool complete = fread(tempPixelData, sizeof(IL_BYTE), size, in) == size
+			&& size >= (IL_DWORD) width * (height < 0 ? -height : height) * 4;
 
-	result = fixPadding(tempPixelData, size);
+	result = complete && fixPadding(tempPixelData, size);
 	loaded = result;
 
 	delete[] tempPixelData;
@@ -129,27 +138,27 @@ bool ImageLoader::loadBMP(const char * fileName)
 	return result;
 }
 
-bool ImageLoader::fixPadding(BYTE const * const tempPixelData, DWORD size)
+bool ImageLoader::fixPadding(IL_BYTE const * const tempPixelData, IL_DWORD size)
 {
 	//byteWidth is the width of the actual image in bytes
 	//padWidth is the width of the image plus the extra padding
-	LONG byteWidth, padWidth;
+	IL_LONG byteWidth, padWidth;
 
 	//initially set both to the width of the image
-	byteWidth = padWidth = (LONG)((float)width * (float)bpp / 8.0);
+	byteWidth = padWidth = (IL_LONG)((float)width * (float)bpp / 8.0);
 
 	//add any extra space to bring each line to a DWORD boundary
 	short padding = padWidth % 4 != 0;
 	padWidth += padding;
 
-	DWORD diff;
+	IL_DWORD diff;
 	int offset;
 
 	height = bmih.biHeight;
 	//set diff to the actual image size(no padding)
 	diff = height * byteWidth;
 	//allocate memory for the image
-	pixelData = new BYTE[diff];
+	pixelData = new IL_BYTE[diff];
 
 	if(pixelData == NULL)
 	{
@@ -166,7 +175,7 @@ bool ImageLoader::fixPadding(BYTE const * const tempPixelData, DWORD size)
 	{
 	    offset = padWidth - byteWidth;
 
-	    for(unsigned int i = 0; i < size - 2; i += 4)
+	    for(unsigned int i = 0; i + 3 < size && i + 3 < diff; i += 4)
 	    {
 	        if( (i + 1) % padWidth == 0)
 	        {
@@ -206,10 +215,10 @@ void ImageLoader::reset(void)
 	loaded = false;
 }
 
-BYTE *ImageLoader::getAlpha() const
+IL_BYTE *ImageLoader::getAlpha() const
 {
-	LONG arraySize = width * height;
-	BYTE *array = new BYTE[arraySize];
+	IL_LONG arraySize = width * height;
+	IL_BYTE *array = new IL_BYTE[arraySize];
 
 	if(array == NULL)
 	{

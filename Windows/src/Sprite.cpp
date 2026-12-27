@@ -4,7 +4,7 @@
  *  Created on: 2010-08-16
  *      Author: Michael Yagudaev
  *   Copyright: yagudaev.com
- *     version: $0.1.3$
+ *     version: $0.2.0$
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License Version 3 as
@@ -19,344 +19,281 @@
  * along with this program; if not, write to the Free Software
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
- * ---------------------------------------------------------------------
- * FIX (see notes below): initScene() was previously being called from
- * draw() on every single frame. Since initScene() calls glGenTextures()
- * and glTexImage2D() to create a brand new OpenGL texture object and
- * upload the full pixel buffer to GPU memory, this meant every draw()
- * call permanently leaked one full-size texture on the GPU (the old
- * textureID was overwritten and never freed with glDeleteTextures).
- * With 4 sprites redrawn once per second, this produced a steady,
- * continuous memory leak.
  *
- * Fix: texture creation/upload now happens exactly once, in the
- * constructor. draw() only binds the already-created texture and sets
- * per-frame GL state. The destructor now also calls glDeleteTextures()
- * so the texture is properly released when a Sprite is destroyed.
+ * ---------------------------------------------------------------------
+ * NOTE: textures must never be made in draw(). An early version did, on
+ * every frame, and leaked one full-size texture each time. They are made in
+ * prepare(), which releases the ones before, and only runs when the window
+ * changes size.
  * ---------------------------------------------------------------------
  */
 
-#include <GL/glut.h>
-#include <iostream>
-#include <cstring>
 #include "Sprite.h"
 #include "ImageLoader.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
 
-// FIX (MSYS2/MinGW: "'GL_TEXTURE_RECTANGLE_ARB' was not declared in this
-// scope"): MinGW ships an older, minimal GL/gl.h (stuck at OpenGL 1.1)
-// that doesn't define this extension enum, unlike Ubuntu's Mesa headers,
-// which already include it. The actual value is standardized across all
-// its variants (ARB/EXT/NV, and the later core GL_TEXTURE_RECTANGLE) as
-// 0x84F5, so we define it ourselves if it isn't already available. This
-// doesn't change runtime behavior -- the code already checks for the
-// extension's actual availability on the driver via isExtensionSupported().
+// MinGW ships an older, minimal GL/gl.h (stuck at OpenGL 1.1) that doesn't
+// define these, unlike Mesa's headers. The values are standardized.
 #ifndef GL_TEXTURE_RECTANGLE_ARB
 #define GL_TEXTURE_RECTANGLE_ARB 0x84F5
 #endif
+#ifndef GL_CLAMP_TO_EDGE
+#define GL_CLAMP_TO_EDGE 0x812F
+#endif
 
-///////////////////////////////////////////////////////////////////////////////
-// implementation is based on this article:
-// http://www.gamedev.net/reference/articles/article2429.asp
-///////////////////////////////////////////////////////////////////////////////
+using std::cout;
+using std::endl;
 
-Sprite::Sprite(string filename)
+// Hands get a texture this many times finer than the window, because turning
+// a picture that is only just fine enough would soften it.
+static const double TURNING_DETAIL = 2.0;
+
+namespace
 {
-	image = new ImageLoader(filename.c_str());
-	angle = 0;
-	x = 0.0;
-	y = 0.0;
-	setPivot(0.0, 0.0);
-	setScale(1.0, 1.0);
+	/** What one pixel of a resized picture is made of. */
+	struct Mix
+	{
+		int first;
+		std::vector<float> weights;
+	};
 
-	// FIX: create the texture and upload pixel data ONE TIME here,
-	// instead of on every draw() call.
-	initScene();
+	double lanczos(double t)
+	{
+		const double pi = 3.14159265358979323846;
+		t = std::fabs(t);
+		if (t < 1e-9)
+			return 1.0;
+		if (t >= 3.0)
+			return 0.0;
+		return 3.0 * std::sin(pi * t) * std::sin(pi * t / 3.0) / (pi * pi * t * t);
+	}
+
+	/**
+	 * How to resize one row (or column) of "size" pixels to "count" pixels:
+	 * the middle of new pixel i is at start + i * step in the old ones. Beyond
+	 * its edges the old picture counts as empty.
+	 */
+	std::vector<Mix> mixes(int size, int count, double start, double step)
+	{
+		std::vector<Mix> all(count);
+		const double widen = std::max(step, 1.0);   // when reducing, take in every pixel
+		for (int i = 0; i < count; i++)
+		{
+			const double middle = start + i * step - 0.5;
+			const int from = (int) std::ceil(middle - 3.0 * widen);
+			const int to = (int) std::floor(middle + 3.0 * widen);
+			double total = 0.0;
+			for (int j = from; j <= to; j++)
+				total += lanczos((j - middle) / widen);
+			Mix &mix = all[i];
+			mix.first = std::max(from, 0);
+			for (int j = mix.first; j <= std::min(to, size - 1); j++)
+				mix.weights.push_back((float) (lanczos((j - middle) / widen) / total));
+		}
+		return all;
+	}
+}
+
+Sprite::Sprite(const std::string &filename, double width, double height, int frames)
+	: imageWidth(0), imageHeight(0), frames(frames), width(width), height(height),
+	  x(0), y(0), angle(0), turns(false), frame(0),
+	  red(1), green(1), blue(1), opacity(1),
+	  textureWidth(0), textureHeight(0), left(0), bottom(0), right(0), top(0)
+{
+	ImageLoader image(filename.c_str());
+	if (image.getWidth() <= 0 || image.getPixelData() == NULL)
+		return;
+
+	imageWidth = image.getWidth();
+	imageHeight = image.getHeight();
+
+	const unsigned char *data = image.getPixelData();
+	pixels.assign(data, data + (size_t) imageWidth * imageHeight * 4);
 }
 
 Sprite::~Sprite()
 {
-	// FIX: release the GPU texture object we created in initScene(),
-	// otherwise it stays allocated on the GPU after the Sprite is gone.
-	glDeleteTextures(1, &textureID);
-	delete image;
+	release();
 }
 
-void Sprite::rotate(GLint degrees)
+void Sprite::release()
 {
-	angle += degrees;
+	if (!textures.empty())
+		glDeleteTextures((GLsizei) textures.size(), &textures[0]);
+	textures.clear();
 }
 
-void Sprite::setAngle(GLint angle)
+void Sprite::setPosition(double x, double y)
 {
-	this->angle = angle;
+	this->x = x;
+	this->y = y;
 }
 
-GLint Sprite::getAngle() const
+void Sprite::setTurns(bool turns)
 {
-	return angle;
+	this->turns = turns;
 }
 
-void Sprite::enable2D()
+void Sprite::setAngle(double degrees)
 {
-	GLint iViewport[4];
-
-	// Get a copy of the viewport
-	glGetIntegerv( GL_VIEWPORT, iViewport );
-
-	// Save a copy of the projection matrix so that we can restore it
-	// when it's time to do 3D rendering again.
-	glMatrixMode( GL_PROJECTION );
-	glPushMatrix();
-	glLoadIdentity();
-
-	// Set up the orthographic projection
-	glOrtho( iViewport[0], iViewport[0] + iViewport[2],
-			 iViewport[1] + iViewport[3], iViewport[1], -1, 1 );
-	glMatrixMode( GL_MODELVIEW );
-	glPushMatrix();
-	glLoadIdentity();
-
-	// Make sure depth testing and lighting are disabled for 2D rendering until
-	// we are finished rendering in 2D
-	glPushAttrib( GL_DEPTH_BUFFER_BIT | GL_LIGHTING_BIT );
-	glDisable( GL_DEPTH_TEST );
-	glDisable( GL_LIGHTING );
+	angle = degrees;
 }
 
-void Sprite::disable2D()
+void Sprite::setFrame(int frame)
 {
-	glPopAttrib();
-	glMatrixMode( GL_PROJECTION );
-	glPopMatrix();
-	glMatrixMode( GL_MODELVIEW );
-	glPopMatrix();
+	this->frame = frame;
 }
 
-void Sprite::initScene()
+void Sprite::setTint(double red, double green, double blue)
 {
-	// NOTE: This function now runs exactly once per Sprite, from the
-	// constructor. It sets up one-time GL state and creates/uploads
-	// the texture for this sprite. It must NOT be called from draw().
+	this->red = red;
+	this->green = green;
+	this->blue = blue;
+}
 
-	// Disable lighting
-	glDisable( GL_LIGHTING );
+void Sprite::setOpacity(double opacity)
+{
+	this->opacity = opacity;
+}
 
-	// Disable dithering
-	glDisable( GL_DITHER );
-
-	// Disable blending (for now)
-	glDisable( GL_BLEND );
-
-	// Disable depth testing
-	glDisable( GL_DEPTH_TEST );
-
-	// Is the extension supported on this driver/card?
-	if( !isExtensionSupported( "GL_ARB_texture_rectangle" ) )
+void Sprite::prepare(double pixelsPerUnit)
+{
+	if (!isLoaded() || pixelsPerUnit <= 0)
+		return;
+	if (!isExtensionSupported("GL_ARB_texture_rectangle"))
 	{
 		cout << "ERROR: Texture rectangles not supported on this video card!" << endl;
 		exit(-1);
 	}
 
-	// NOTE: If your comp doesn't support GL_NV_texture_rectangle, you can try
-	// using GL_EXT_texture_rectangle if you want, it should work fine.
+	// The texture covers whole pixels of the window (the dial's center is
+	// between two pixels, or on one, as the window's size is even or odd: the
+	// viewport takes care of that by always being even). So for pictures that
+	// stay put, each pixel of the texture is one pixel of the window.
+	const double scale = pixelsPerUnit * (turns ? TURNING_DETAIL : 1.0);
+	const double originX = turns ? 0.0 : x, originY = turns ? 0.0 : y;
+	const double x0 = std::floor((originX - width / 2) * scale) - 1;
+	const double x1 = std::ceil((originX + width / 2) * scale) + 1;
+	const double y0 = std::floor((originY - height / 2) * scale) - 1;
+	const double y1 = std::ceil((originY + height / 2) * scale) + 1;
+	left = x0 / scale - originX;
+	right = x1 / scale - originX;
+	bottom = y0 / scale - originY;
+	top = y1 / scale - originY;
+	textureWidth = (int) (x1 - x0);
+	textureHeight = (int) (y1 - y0);
 
-	// Enable the texture rectangle extension
-	glEnable( GL_TEXTURE_RECTANGLE_ARB );
+	const int frameHeight = imageHeight / frames;
+	const double stepX = imageWidth / (width * scale), stepY = frameHeight / (height * scale);
+	const std::vector<Mix> across = mixes(imageWidth, textureWidth,
+			(left + width / 2) * imageWidth / width + stepX / 2, stepX);
+	const std::vector<Mix> up = mixes(frameHeight, textureHeight,
+			(bottom + height / 2) * frameHeight / height + stepY / 2, stepY);
 
-	// Generate one texture ID (once per Sprite, not once per frame)
-	glGenTextures( 1, &textureID );
-	// Bind the texture using GL_TEXTURE_RECTANGLE_NV
-	glBindTexture( GL_TEXTURE_RECTANGLE_ARB, textureID );
-	// Enable bilinear filtering on this texture
-	glTexParameteri( GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
-	glTexParameteri( GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
+	release();
+	textures.resize(frames);
+	glGenTextures(frames, &textures[0]);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
-	// Write the 32-bit RGBA texture buffer to video memory
-	glTexImage2D( GL_TEXTURE_RECTANGLE_ARB, 0, GL_RGBA, image->getWidth(), image->getHeight(),
-				  0, GL_RGBA, GL_UNSIGNED_BYTE, image->getPixelData() );
-}
-
-GLfloat Sprite::getPivotX() const
-{
-	return pivotX;
-}
-
-GLfloat Sprite::getPivotY() const
-{
-	return pivotY;
-}
-
-void Sprite::setPivot(GLfloat pivotX, GLfloat pivotY)
-{
-	GLfloat deltaPivotX = pivotX - getPivotX();
-	GLfloat deltaPivotY = pivotY - getPivotY();
-
-	this->pivotX = pivotX;
-	this->pivotY = pivotY;
-
-	x += deltaPivotX * image->getWidth();
-	y += deltaPivotY * image->getHeight();
-}
-
-void Sprite::setPivot(const Sprite &obj)
-{
-	GLint worldX; // this x location if pivot was at setPivot(0, 0)
-	GLint worldY; // this y location if  pivot was at setPivot(0, 0)
-	GLfloat newPivotX;
-	GLfloat newPivotY;
-
-	worldX = x - getPivotX() * image->getWidth();
-	worldY = y - getPivotY() * image->getHeight();
-
-	newPivotX = (float)(obj.x - worldX) / image->getWidth();
-	newPivotY = (float)(obj.y - worldY) / image->getHeight();
-
-	setPivot(newPivotX, newPivotY);
-}
-
-bool Sprite::isExtensionSupported(const char *extension) const
-{
-
-	const GLubyte *extensions = NULL;
-	const GLubyte *start;
-	GLubyte *where, *terminator;
-
-	/* Extension names should not have spaces. */
-	where = (GLubyte *) strchr(extension, ' ');
-
-	if (where || *extension == '\0')
+	std::vector<float> rows((size_t) textureWidth * frameHeight * 4);
+	std::vector<unsigned char> result((size_t) textureWidth * textureHeight * 4);
+	for (int f = 0; f < frames; f++)
 	{
-		return false;
-	}
-
-	extensions = glGetString(GL_EXTENSIONS);
-
-	/* It takes a bit of care to be fool-proof about parsing the
-	 OpenGL extensions string. Don't be fooled by sub-strings,
-	 etc. */
-	start = extensions;
-
-	for (;;)
-	{
-		where = (GLubyte *) strstr((const char *) start, extension);
-
-		if (!where)
-		{
-			break;
-		}
-
-		terminator = where + strlen(extension);
-
-		if (where == start || *(where - 1) == ' ')
-		{
-			if (*terminator == ' ' || *terminator == '\0')
+		// (the first frame is at the top of the picture, the rows start at the bottom)
+		const unsigned char *source = &pixels[(size_t) (frames - 1 - f) * frameHeight * imageWidth * 4];
+		for (int row = 0; row < frameHeight; row++)
+			for (int i = 0; i < textureWidth; i++)
 			{
-				return true;
+				const Mix &mix = across[i];
+				float sum[4] = { 0, 0, 0, 0 };
+				const unsigned char *from = source + ((size_t) row * imageWidth + mix.first) * 4;
+				for (size_t k = 0; k < mix.weights.size(); k++, from += 4)
+				{
+					// Colors are multiplied by alpha first: otherwise the unseen
+					// color of empty pixels would be mixed into the edges.
+					const float weight = mix.weights[k], solid = weight * from[3] / 255.0f;
+					sum[0] += from[0] * solid;
+					sum[1] += from[1] * solid;
+					sum[2] += from[2] * solid;
+					sum[3] += from[3] * weight;
+				}
+				memcpy(&rows[((size_t) row * textureWidth + i) * 4], sum, sizeof sum);
+			}
+
+		std::vector<float> line((size_t) textureWidth * 4);
+		for (int j = 0; j < textureHeight; j++)
+		{
+			const Mix &mix = up[j];
+			std::fill(line.begin(), line.end(), 0.0f);
+			for (size_t k = 0; k < mix.weights.size(); k++)
+			{
+				const float *from = &rows[(mix.first + k) * textureWidth * 4];
+				for (size_t i = 0; i < line.size(); i++)
+					line[i] += from[i] * mix.weights[k];
+			}
+			unsigned char *to = &result[(size_t) j * textureWidth * 4];
+			for (size_t i = 0; i < line.size(); i += 4)
+			{
+				const float alpha = std::min(std::max(line[i + 3], 0.0f), 255.0f);
+				for (int c = 0; c < 3; c++)
+					to[i + c] = (unsigned char) (std::min(std::max(line[i + c], 0.0f), alpha) + 0.5f);
+				to[i + 3] = (unsigned char) (alpha + 0.5f);
 			}
 		}
 
-		start = terminator;
+		glBindTexture(GL_TEXTURE_RECTANGLE_ARB, textures[f]);
+		glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glTexImage2D(GL_TEXTURE_RECTANGLE_ARB, 0, GL_RGBA, textureWidth, textureHeight,
+				0, GL_RGBA, GL_UNSIGNED_BYTE, &result[0]);
 	}
-
-	return false;
 }
 
 void Sprite::draw()
 {
-	// FIX: initScene() removed from here. The texture was already
-	// created and uploaded once in the constructor; re-creating it
-	// every frame was the source of the memory leak.
+	if (frame < 0 || frame >= (int) textures.size())
+		return;
 
 	glEnable(GL_BLEND);
-	glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
-	glEnable(GL_TEXTURE_2D);
-
-	// Set the primitive color to white
-	glColor3f(1.0f, 1.0f, 1.0f);
-	// Bind the texture to the polygons
-	glBindTexture(GL_TEXTURE_RECTANGLE_ARB, textureID);
+	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);    // (the colors are already times alpha)
+	glEnable(GL_TEXTURE_RECTANGLE_ARB);
+	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	glBindTexture(GL_TEXTURE_RECTANGLE_ARB, textures[frame]);
+	glColor4d(red * opacity, green * opacity, blue * opacity, opacity);
 
 	glPushMatrix();
+	glTranslated(x, y, 0);
+	glRotated(-angle, 0, 0, 1);     // (OpenGL turns counterclockwise)
 
-	GLfloat transX = 1;
-	GLfloat transY = 1;
-
-	if(x != 0.0)
-	{
-		transX = x;
-	}
-
-	if(y != 0.0)
-	{
-		transY = y;
-	}
-
-	glLoadIdentity();
-	glTranslatef(transX, transY, 0);
-	glScalef(scaleX, scaleY, 1.0);
-	glRotatef(angle, 0.0, 0.0, 1.0);
-
-	// Render a quad
-	// Instead of the using (s,t) coordinates, with the  GL_NV_texture_rectangle
-	// extension, you need to use the actual dimensions of the texture.
-	// This makes using 2D sprites for games and emulators much easier now
-	// that you won't have to convert :)
-	//
-	// convert the coordinates so that the bottom left corner changes to
-	// (0, 0) -> (1, 1) and the top right corner changes from (1, 1) -> (0, 0)
-	// we will use this new coordinate system to calculate the location of the sprite
-	// in the world coordinates to do the rotation and scaling. This mapping is done in
-	// order to make implementation simpler in this class and let the caller keep using
-	// the standard OpenGL coordinates system (bottom left corner at (0, 0))
+	// With texture rectangles the texture's coordinates are its pixels.
 	glBegin(GL_QUADS);
 		glTexCoord2i(0, 0);
-		glVertex2i(-pivotX * image->getWidth(), -pivotY * image->getHeight());
-
-		glTexCoord2i(0, image->getHeight());
-		glVertex2i(-pivotX * image->getWidth(), (1 - pivotY) * image->getHeight());
-
-		glTexCoord2i(image->getWidth(), image->getHeight());
-		glVertex2i( (1 - pivotX) * image->getWidth(), (1 - pivotY) * image->getHeight());
-
-		glTexCoord2i(image->getWidth(), 0);
-		glVertex2i( (1 - pivotX) * image->getWidth(), -pivotY * image->getHeight());
+		glVertex2d(left, bottom);
+		glTexCoord2i(0, textureHeight);
+		glVertex2d(left, top);
+		glTexCoord2i(textureWidth, textureHeight);
+		glVertex2d(right, top);
+		glTexCoord2i(textureWidth, 0);
+		glVertex2d(right, bottom);
 	glEnd();
 
 	glPopMatrix();
+	glDisable(GL_TEXTURE_RECTANGLE_ARB);
 }
 
-void Sprite::setX(GLdouble x)
+bool Sprite::isExtensionSupported(const char *extension) const
 {
-	this->x = x;
-}
-
-void Sprite::setY(GLdouble y)
-{
-	this->y = y;
-}
-
-void Sprite::setScale(GLfloat x, GLfloat y)
-{
-	scaleX = x;
-	scaleY = y;
-}
-
-GLint Sprite::getHeight() const
-{
-	return image->getHeight() * scaleY;
-}
-
-GLint Sprite::getWidth() const
-{
-	return image->getWidth() * scaleX;
-}
-
-GLdouble Sprite::getX() const
-{
-	return x;
-}
-
-GLdouble Sprite::getY() const
-{
-	return y;
+	// The names are separated by spaces, and one can be part of another.
+	const char *names = (const char *) glGetString(GL_EXTENSIONS);
+	const size_t length = strlen(extension);
+	for (const char *at = names; at != NULL && (at = strstr(at, extension)) != NULL; at += length)
+		if ((at == names || at[-1] == ' ') && (at[length] == ' ' || at[length] == '\0'))
+			return true;
+	return false;
 }

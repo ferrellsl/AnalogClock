@@ -1,23 +1,27 @@
-CC=g++
-CFLAGS= -g -c -Wall
+CXX = g++
+CXXFLAGS = -O2 -Wall -Wextra -std=c++11
 EXECUTABLE = AnalogClock
 OUTDIR = Debug
-LDFLAGS = -lglut -lGLU -lGL
+LDFLAGS = -lglut -lGLU -lGL -lX11
 
-SOURCES = main.cpp \
-		  Sprite.cpp ImageLoader.cpp
-
-OBJECTS = $(SOURCES:.cpp=.o)
+SOURCES = main.cpp Sprite.cpp ImageLoader.cpp Complications.cpp Platform.cpp
+OBJECTS = $(addprefix $(OUTDIR)/, $(SOURCES:.cpp=.o))
 
 all: $(OUTDIR)/$(EXECUTABLE)
 	@echo built $(EXECUTABLE) successfully!
-	
+
 $(OUTDIR)/$(EXECUTABLE): $(OBJECTS)
-	$(CC) $(addprefix $(OUTDIR)/, $(OBJECTS)) -o $@ $(LDFLAGS)
+	$(CXX) $(OBJECTS) -o $@ $(LDFLAGS)
 
-%.o:
-	$(CC) $(CFLAGS) src/$*.cpp -o $(OUTDIR)/$@
-	
+$(OUTDIR)/%.o: src/%.cpp $(wildcard src/*.h)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+# Checks the calendar, the hands and the moon against known dates
+test: ../tests/test_complications.cpp src/Complications.cpp src/Complications.h
+	$(CXX) $(CXXFLAGS) -Isrc ../tests/test_complications.cpp src/Complications.cpp -o $(OUTDIR)/test_complications
+	./$(OUTDIR)/test_complications
+
 clean:
-	rm -rf $(OUTDIR)/*o $(OUTDIR)/$(EXECUTABLE)
+	rm -f $(OUTDIR)/*.o $(OUTDIR)/$(EXECUTABLE) $(OUTDIR)/test_complications
 
+.PHONY: all test clean

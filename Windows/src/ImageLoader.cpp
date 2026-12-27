@@ -72,29 +72,32 @@ bool ImageLoader::loadBMP(const char * fileName)
 	in = fopen(fileName, "rb");
 	if(in == NULL)
 	{
-		perror("Error");
-		printf("errno = %d\n", errno);
+		perror(fileName);
 		return false;
 	}
 
-	fread(&bmfh, sizeof(ImgBitmapFileHeader), 1, in);
+	const bool haveHeader = fread(&bmfh, sizeof(ImgBitmapFileHeader), 1, in) == 1;
 
 	// check if this is even the right type of file
-	if(bmfh.bfType != BITMAP_TYPE)
+	if(!haveHeader || bmfh.bfType != BITMAP_TYPE)
 	{
-		perror("Error");
-		printf("errno = %d\n", errno);
+		printf("Error: %s is not a bitmap.\n", fileName);
+		fclose(in);
 		return false;
 	}
 
-	fread(&bmih,sizeof(ImgBitmapInfoHeader),1,in);
+	const bool haveInfo = fread(&bmih, sizeof(ImgBitmapInfoHeader), 1, in) == 1;
 	width = bmih.biWidth;
 	height = bmih.biHeight;
 	bpp = bmih.biBitCount;
 
-	// TODO: make this work for 24bit images as well! It will segfault if given a 24 bit image...
-	//set the number of colours
-	IL_LONG numColors = 1 << bmih.biBitCount;
+	// Only 32 bit images (red, green, blue and alpha) can be used.
+	if(!haveInfo || bpp != 32)
+	{
+		printf("Error: %s is not a 32 bit bitmap.\n", fileName);
+		fclose(in);
+		return false;
+	}
 
     //bitmap is not loaded yet
     loaded = false;
@@ -109,13 +112,6 @@ bool ImageLoader::loadBMP(const char * fileName)
         delete[] pixelData;
     }
 
-	//load the palette for 8 bits per pixel
-	if(bmih.biBitCount < 24)
-	{
-	    colors = new ImgRGBQuad[numColors];
-	    fread(colors, sizeof(ImgRGBQuad), numColors, in);
-	}
-
 	IL_DWORD size = bmfh.bfSize - bmfh.bfOffBits;
 
 	IL_BYTE *tempPixelData = NULL;
@@ -129,9 +125,11 @@ bool ImageLoader::loadBMP(const char * fileName)
 	    return false;
 	}
 
-	fread(tempPixelData, sizeof(IL_BYTE), size, in);
+	fseek(in, bmfh.bfOffBits, SEEK_SET);
+	const bool complete = fread(tempPixelData, sizeof(IL_BYTE), size, in) == size
+			&& size >= (IL_DWORD) width * (height < 0 ? -height : height) * 4;
 
-	result = fixPadding(tempPixelData, size);
+	result = complete && fixPadding(tempPixelData, size);
 	loaded = result;
 
 	delete[] tempPixelData;
@@ -177,7 +175,7 @@ bool ImageLoader::fixPadding(IL_BYTE const * const tempPixelData, IL_DWORD size)
 	{
 	    offset = padWidth - byteWidth;
 
-	    for(unsigned int i = 0; i < size - 2; i += 4)
+	    for(unsigned int i = 0; i + 3 < size && i + 3 < diff; i += 4)
 	    {
 	        if( (i + 1) % padWidth == 0)
 	        {

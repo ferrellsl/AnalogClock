@@ -1,0 +1,2 @@
+/* The program's icon, for its file and its window (freeglut looks for this name). */
+GLUT_ICON ICON "graphics/clock.ico"

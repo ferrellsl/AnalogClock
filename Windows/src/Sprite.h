@@ -4,7 +4,7 @@
  *  Created on: 2010-08-16
  *      Author: Michael Yagudaev
  *      Copyright: yagudaev.com
- *      version: $0.1.0$
+ *      version: $0.2.0$
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License Version 3 as
@@ -26,97 +26,78 @@
 
 #include <GL/glut.h>
 #include <string>
+#include <vector>
 
-using namespace std;
-
-class ImageLoader;
-
+/**
+ * A picture on the dial.
+ *
+ * Places and sizes are in the dial's own units, with (0, 0) at the center of
+ * the dial, x to the right and y up. How many pixels a unit takes depends on
+ * the window: whenever that changes, prepare() makes a new texture from the
+ * original picture, reduced or enlarged to exactly the size it is seen at.
+ * That is what keeps the clock sharp at every window size.
+ */
 class Sprite
 {
 public:
 	/**
-	 * Enable 2D drawing mode to draw our sprites. This function MUST be called before
-	 * any sprite is drawn on screen using the draw method.
+	 * @param filename a 32 bit .bmp file
+	 * @param width, height the size of the picture on the dial
+	 * @param frames how many pictures the file holds, one above the other
 	 */
-	static void enable2D();
-
-	/**
-	 * Disables the 2D drawing. This can be called before you are done drawing all 2D
-	 * sprites and want to draw 3D now.
-	 */
-	static void disable2D();
-
-	Sprite(string filename);
+	Sprite(const std::string &filename, double width, double height, int frames = 1);
 	virtual ~Sprite();
 
+	/** Was the picture found and read? */
+	bool isLoaded() const { return !pixels.empty(); }
+
+	/**
+	 * Makes the texture for this many pixels to a unit. Needs calling before
+	 * the first draw() and again when the scale changes; the old texture is
+	 * released, so it takes no more memory each time.
+	 */
+	void prepare(double pixelsPerUnit);
+
 	virtual void draw();
-	virtual void rotate(GLint degrees);
 
-	// getter and setter methods
-	GLint getAngle() const;
-	void setAngle(GLint degrees);
-	void setX(GLdouble x);
-	void setY(GLdouble y);
-	GLint getHeight() const;
-	GLint getWidth() const;
+	/** Where the center of the picture is on the dial. */
+	void setPosition(double x, double y);
 
-	/**
-	 * Sets the pivot point in relation to the sprite itself, that is using the object
-	 * coordiantes system. In this coordiantes system the bottom left point of the object
-	 * is at (0, 0) and the top right is at (1, 1).
-	 *
-	 * E.g. to set the pivot to be in the middle of the sprite use (0.5, 0.5)
-	 * Default values are (1, 1).
-	 * @param pivotX Can be any value, but when x is in the range [0, 1] the pivot is inside the
-	 *        sprite where 0 is the left edge of the sprite and 1 is the right edge of the sprite.
-	 * @param pivotY Can be any value, but when y is in the range [0, 1] the pivot is inside the
-	 *        sprite where 0 is the bottom edge of the sprite and 1 is the top edge of the sprite.
-	 */
-	void setPivot(GLfloat pivotX, GLfloat pivotY);
-	GLfloat getPivotX() const;
-	GLfloat getPivotY() const;
+	/** For pictures that turn (hands): they get a finer texture. */
+	void setTurns(bool turns);
 
-	GLdouble getX() const;
-	GLdouble getY() const;
+	/** Degrees clockwise. */
+	void setAngle(double degrees);
 
-	/**
-	 * Sets the pivot to be at the point where object's pivot is set.
-	 * @param obj The reference object to whose pivot we will set this pivot to be.
-	 * Note: if the obj pivot changes or the obj moves after the setPivot call has
-	 * been issued, the pivot of this object will not reflect this changes. You must
-	 * call setPivot again with that object to update the pivot information.
-	 */
-	void setPivot(const Sprite &obj);
+	/** Which of the pictures in the file to show, counted from 0 at the top. */
+	void setFrame(int frame);
 
-	/**
-	 * Sets the scale of the object. A scale of (1.0, 1.0) means the sprite
-	 * maintains its original size. Values larger than 1 scale the sprite up
-	 * while values less than 1 shrink it down.
-	 */
-	void setScale(GLfloat x, GLfloat y);
+	/** The picture's colors are multiplied by this one. */
+	void setTint(double red, double green, double blue);
+
+	/** From 0 (not seen) to 1. */
+	void setOpacity(double opacity);
+
 private:
-	ImageLoader *image;
-	GLuint textureID;
-	GLint angle;
-	GLdouble x;
-	GLdouble y;
-	GLfloat pivotX;
-	GLfloat pivotY;
-	GLfloat scaleX;
-	GLfloat scaleY;
+	Sprite(const Sprite &);
+	Sprite &operator=(const Sprite &);
 
-	//-----------------------------------------------------------------------------
-	// Initializes extensions, textures, render states, etc. before rendering
-	//-----------------------------------------------------------------------------
-	void initScene();
-
-	/**
-	 * A helper function taken from http://www.opengl.org/resources/features/OGLextensions/
-	 * to help determine if an OpenGL extension is supported on the target machine at run-time
-	 * @param extension The extension name as a string.
-	 * @return True if extension is supported and false if it is not.
-	 */
 	bool isExtensionSupported(const char *extension) const;
+	void release();
+
+	std::vector<unsigned char> pixels;      // red, green, blue, alpha; bottom row first
+	int imageWidth, imageHeight;    // of the whole file, in pixels
+	int frames;
+	double width, height;
+	double x, y;
+	double angle;
+	bool turns;
+	int frame;
+	double red, green, blue, opacity;
+
+	std::vector<GLuint> textures;   // one for each frame
+	int textureWidth, textureHeight;
+	double left, bottom, right, top;    // what the texture covers, from the picture's center
 };
 
 #endif /* SPRITE_H_ */
