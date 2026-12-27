@@ -9,7 +9,7 @@ The code there hasn't been maintained in 1.5 decades and it had two major proble
 
 ## The dial
 
-The clock has the dial, hands and moon disc of the Urban Jürgensen Perpetual Calendar watch face, made by Baris Kazak for WatchMaker. Everything on it follows the computer's local date and time:
+The clock has the dial, hands and moon disc of the Urban Jürgensen Perpetual Calendar watch face for WatchMaker. Baris Kazak captured the images and wrote the WatchMaker code; Stephen Ferrell added its real moon phase and its magnification. Everything on it follows the computer's local date and time:
 
 - **Hours and minutes** in the middle.
 - **Small seconds**: the blue hand of the lower dial.
