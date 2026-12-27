@@ -4,6 +4,7 @@
  */
 
 #include "Complications.h"
+#include "MoonTimes.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -88,6 +89,17 @@ static void moon(int year, int month, int day, int hour, int minute, double phas
 	check(std::fabs(std::remainder(disc - phase / 2, 180.0)) < 0.05, "moon disc", when);
 }
 
+/** The next moonrise and moonset after noon UTC, to the minute. Seconds since
+ *  that noon; from the Astronomy Engine library. */
+static void moonTimes(int year, int month, int day, double latitude, double longitude, long rise, long set, const char *when)
+{
+	const double noon = daysTo(year, month, day) * 86400.0 + 43200.0;
+	const MoonTimes times = nextMoonTimes(noon, latitude, longitude);
+	check(std::fabs(times.rise - noon - rise) < 60, "moonrise", when);
+	check(std::fabs(times.set - noon - set) < 60, "moonset", when);
+	check(times.up == (times.set < times.rise), "moon above the horizon", when);
+}
+
 int main()
 {
 	enum { SUN, MON, TUE, WED, THU, FRI, SAT };
@@ -153,6 +165,12 @@ int main()
 	moon(2025, 3, 29, 10, 58, 0);
 	moon(2026, 8, 12, 17, 37, 0);
 	moon(2026, 8, 28, 4, 18, 180);
+
+	// Moonrise and moonset
+	const long H = 3600, M = 60;
+	moonTimes(2026, 12, 27, 33.4484, -112.0740, 17 * H + 0 * M + 18, 5 * H + 31 * M + 43, "Phoenix, 2026-12-27");
+	moonTimes(2024, 2, 29, 51.5074, -0.1278, 11 * H + 22 * M + 11, 20 * H + 26 * M + 44, "London, 2024-02-29");
+	moonTimes(2025, 6, 11, -33.8688, 151.2093, 19 * H + 20 * M + 7, 9 * H + 48 * M + 8, "Sydney, 2025-06-11");
 
 	// The disc only ever turns forward, a little at a time, for ten years
 	const time_t start = (time_t) (daysTo(2024, 1, 1) * 86400L);

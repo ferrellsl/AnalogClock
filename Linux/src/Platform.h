@@ -34,6 +34,21 @@ double screenScale();
 /** The folder the program is in, with a slash at the end ("" if not known). */
 std::string programFolder();
 
+/** Where the clock keeps its settings, with a slash at the end. Makes the
+ *  folder if there is none; "" if that is not possible. */
+std::string settingsFolder();
+
+/** Does this computer show the time with AM and PM? */
+bool twelveHourClock();
+
+/** The place found by a GPS receiver, or by Windows' location service. Can
+ *  take several seconds: not to be called while drawing. */
+bool receiverLocation(double &latitude, double &longitude);
+
+/** A page from a web site, over a secure connection; "" if that fails. Can
+ *  take several seconds. */
+std::string webPage(const std::string &site, const std::string &path);
+
 /** Tells the user what is wrong. */
 void showError(const std::string &message);
 

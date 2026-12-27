@@ -3,9 +3,9 @@ CXXFLAGS = -O2 -Wall -Wextra -std=c++11
 EXECUTABLE = AnalogClock
 OUTDIR = Debug
 # (the compiler's own libraries go into the program: only freeglut's DLL is needed beside it)
-LDFLAGS = -s -mwindows -static -l:libfreeglut.dll.a -lglu32 -lopengl32 -lgdi32 -ldwmapi
+LDFLAGS = -s -mwindows -static -l:libfreeglut.dll.a -lglu32 -lopengl32 -lgdi32 -ldwmapi -lwinhttp -luuid
 
-SOURCES = main.cpp Sprite.cpp ImageLoader.cpp Complications.cpp Platform.cpp
+SOURCES = main.cpp Sprite.cpp ImageLoader.cpp Complications.cpp Platform.cpp MoonTimes.cpp Location.cpp
 OBJECTS = $(addprefix $(OUTDIR)/, $(SOURCES:.cpp=.o) app.o)
 GRAPHICS = $(patsubst graphics/%, $(OUTDIR)/%, $(wildcard graphics/*.bmp))
 
@@ -25,8 +25,8 @@ $(OUTDIR)/%.bmp: graphics/%.bmp
 	cp $< $@
 
 # Checks the calendar, the hands and the moon against known dates
-test: ../tests/test_complications.cpp src/Complications.cpp src/Complications.h
-	$(CXX) $(CXXFLAGS) -static -Isrc ../tests/test_complications.cpp src/Complications.cpp -o $(OUTDIR)/test_complications.exe
+test: ../tests/test_complications.cpp $(wildcard src/Complications.*) $(wildcard src/MoonTimes.*)
+	$(CXX) $(CXXFLAGS) -static -Isrc ../tests/test_complications.cpp src/Complications.cpp src/MoonTimes.cpp -o $(OUTDIR)/test_complications.exe
 	./$(OUTDIR)/test_complications.exe
 
 clean:

@@ -31,6 +31,8 @@
 #include <ctime>
 #include <string>
 #include "Complications.h"
+#include "Location.h"
+#include "MoonTimes.h"
 #include "Platform.h"
 #include "Sprite.h"
 
@@ -50,6 +52,7 @@ static const double CLOCK_RADIUS = 293.0;
 static const double CLOCK_CENTER_Y = 2.0;   // (down)
 
 static bool bordered = true;                // no border: the window is as round as the clock
+static int window;                          // (its number: the menu is a window too)
 static int windowWidth, windowHeight;
 static int resizes = 0;                     // how many times the size has changed
 static long long clockOffsetMs = 0;         // from the computer's clock (--time)
@@ -129,6 +132,71 @@ static void drawBackplate()
 	glEnd();
 }
 
+static long long shownTime();
+
+// ---------------------------------------------------------------------------
+// The title bar: when the Moon next rises and sets. It is also where a
+// location is typed in, after the L key.
+// ---------------------------------------------------------------------------
+static bool typing = false;
+static bool typedWrong = false;
+static std::string typed;
+
+/** "8:14 PM", with the day before it if that is not today. */
+static std::string clockTime(double seconds, time_t now)
+{
+	static const bool twelveHours = twelveHourClock();
+	static const char *const DAYS[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+	const time_t at = (time_t) (floor(seconds / 60 + 0.5) * 60);    // (to the nearest minute)
+	const int today = localtime(&now)->tm_yday;
+	const tm t = *localtime(&at);
+	char text[32];
+	if (twelveHours)
+		snprintf(text, sizeof text, "%d:%02d %s", (t.tm_hour + 11) % 12 + 1, t.tm_min, t.tm_hour < 12 ? "AM" : "PM");
+	else
+		snprintf(text, sizeof text, "%d:%02d", t.tm_hour, t.tm_min);
+	return t.tm_yday == today ? text : std::string(DAYS[t.tm_wday]) + " " + text;
+}
+
+static std::string titleText()
+{
+	const Location place = currentLocation();
+	if (typing)
+		return (typedWrong ? "Not a location, try again: " : "Latitude, longitude (then Enter): ") + typed + "_";
+	if (!place.known)
+		return "Analog Clock - press L to enter your location";
+
+	const time_t now = (time_t) (shownTime() / 1000);
+	const MoonTimes moon = nextMoonTimes((double) now, place.latitude, place.longitude);
+	const std::string rise = "Moonrise " + clockTime(moon.rise, now), set = "Moonset " + clockTime(moon.set, now);
+	std::string text;
+	if (moon.rise == 0 && moon.set == 0)
+		text = moon.up ? "The Moon does not set" : "The Moon does not rise";
+	else if (moon.rise == 0)
+		text = set;
+	else if (moon.set == 0)
+		text = rise;
+	else
+		text = moon.rise < moon.set ? rise + ", " + set : set + ", " + rise;
+	return text + " - Analog Clock";
+}
+
+/** Puts the title right if the minute, the location or what is typed changed. */
+static void updateTitle()
+{
+	static std::string shown, reason;
+	const Location place = currentLocation();
+	const std::string now = std::to_string(shownTime() / 60000) + (place.known ? locationText(place) : "")
+			+ (typing ? "typing" : "") + (typedWrong ? "wrong" : "") + typed;
+	if (now == reason)
+		return;
+	reason = now;
+	const std::string title = titleText();
+	if (title != shown)
+		glutSetWindowTitle(title.c_str());
+	shown = title;
+}
+
 /** Milliseconds since 1970, on the clock that is shown. */
 static long long shownTime()
 {
@@ -169,6 +237,7 @@ static void display()
  *  (Until then the ones for the old size are stretched.) */
 static void resizeSettled(int resize)
 {
+	glutSetWindow(window);
 	if (resize == resizes)
 	{
 		prepareSprites();
@@ -257,7 +326,9 @@ static void init()
  */
 static void clockAnimation(int)
 {
+	glutSetWindow(window);
 	glutPostRedisplay();
+	updateTitle();
 	const int millisecond = (int) (shownTime() % 1000);
 	int wait = FRAME_MS;
 	if (!secondHandMoving(millisecond))
@@ -266,14 +337,69 @@ static void clockAnimation(int)
 	glutTimerFunc(wait, clockAnimation, 0);
 }
 
+static void switchBorder()
+{
+	bordered = !bordered;
+	if (bordered)
+		shapeWindow();
+	display();          // (first, so that no white shows for a moment)
+	setBorder(bordered);
+	if (!bordered)
+		shapeWindow();
+}
+
+static void typeLocation()
+{
+	if (!bordered)
+		switchBorder();     // (it is typed in the title bar)
+	typing = true;
+	typedWrong = false;
+	typed = "";
+	updateTitle();
+}
+
 static void keyboard(unsigned char key, int, int)
 {
-	if (key == ESCAPE_KEY)
+	static const unsigned char ENTER = 13, BACKSPACE = 8, DELETE_KEY = 127;
+	if (typing)
+	{
+		Location place;
+		if (key == ESCAPE_KEY || (key == ENTER && typed.empty()))
+			typing = false;
+		else if (key == ENTER && readLocation(typed, place))
+		{
+			setLocation(place);
+			typing = false;
+		}
+		else if (key == ENTER)
+			typedWrong = true;
+		else if ((key == BACKSPACE || key == DELETE_KEY) && !typed.empty())
+			typed.erase(typed.size() - 1);
+		else if (key >= ' ' && key < 127 && typed.size() < 40)
+			typed += (char) key;
+		if (!typing)
+			typed = "";
+		if (key != ENTER)
+			typedWrong = false;
+		updateTitle();
+	}
+	else if (key == 'l' || key == 'L')
+		typeLocation();
+	else if (key == 'a' || key == 'A')
+		setLocationAutomatic();
+	else if (key == ESCAPE_KEY)
 	{
 		for (int i = 0; i < PARTS; i++)
 			delete sprites[i];
 		exit(0);
 	}
+}
+
+/** The menu of the right mouse button does what the keys do. */
+static void menu(int key)
+{
+	glutSetWindow(window);
+	keyboard((unsigned char) key, 0, 0);
 }
 
 // A click on the clock takes the window's border away, and the next one puts
@@ -301,15 +427,7 @@ static void mouse(int button, int state, int x, int y)
 	{
 		pressed = false;
 		if (!dragging)
-		{
-			bordered = !bordered;
-			if (bordered)
-				shapeWindow();
-			display();          // (first, so that no white shows for a moment)
-			setBorder(bordered);
-			if (!bordered)
-				shapeWindow();
-		}
+			switchBorder();
 	}
 }
 
@@ -328,11 +446,20 @@ static void motion(int, int)
 /**
  * --time "2028-02-29 23:59:50" starts the clock at that local date and time
  * instead of the computer's, to see what it does then.
+ * --location "55.68, 12.57" gives moonrise and moonset for that place, until
+ * the clock is closed.
  */
 static bool readOptions(int argc, char *argv[])
 {
 	for (int i = 1; i < argc; i++)
 	{
+		Location place;
+		if (std::string(argv[i]) == "--location" && i + 1 < argc && readLocation(argv[i + 1], place))
+		{
+			setLocationForNow(place);
+			i++;
+			continue;
+		}
 		tm t = tm();
 		int rest = 0;
 		if (std::string(argv[i]) != "--time" || i + 1 == argc
@@ -359,7 +486,7 @@ int main(int argc, char *argv[])
 	glutInit(&argc, argv);
 	if (!readOptions(argc, argv))
 	{
-		showError("Usage: AnalogClock [--time \"YYYY-MM-DD hh:mm:ss\"]");
+		showError("Usage: AnalogClock [--time \"YYYY-MM-DD hh:mm:ss\"] [--location \"latitude, longitude\"]");
 		return 1;
 	}
 
@@ -372,13 +499,18 @@ int main(int argc, char *argv[])
 	glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGBA | GLUT_ALPHA);
 	glutInitWindowSize(windowWidth, windowHeight);
 	glutInitWindowPosition(100, 100);
-	glutCreateWindow("Analog Clock");
+	window = glutCreateWindow("Analog Clock");
 	init();
 	glutDisplayFunc(display);
 	glutReshapeFunc(reshape);
 	glutKeyboardFunc(keyboard);
 	glutMouseFunc(mouse);
 	glutMotionFunc(motion);
+	glutCreateMenu(menu);
+	glutAddMenuEntry("Enter location...    L", 'L');
+	glutAddMenuEntry("Find location automatically    A", 'A');
+	glutAttachMenu(GLUT_RIGHT_BUTTON);
+	startLocation();
 	clockAnimation(0);
 	glutMainLoop();
 

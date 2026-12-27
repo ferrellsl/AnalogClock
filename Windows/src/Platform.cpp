@@ -27,6 +27,12 @@
 #endif
 #include <windows.h>
 #include <dwmapi.h>
+#include <initguid.h>
+#include <roapi.h>
+#include <winstring.h>
+#include <windows.devices.geolocation.h>
+#include <winhttp.h>
+#include <cstdlib>
 
 void preparePlatform()
 {
@@ -53,6 +59,133 @@ void showError(const std::string &message)
 {
 	fprintf(stderr, "%s\n", message.c_str());
 	MessageBoxA(NULL, message.c_str(), "Analog Clock", MB_OK | MB_ICONERROR);
+}
+
+std::string settingsFolder()
+{
+	const char *settings = getenv("APPDATA");
+	if (settings == NULL)
+		return "";
+	const std::string folder = std::string(settings) + "\\AnalogClock\\";
+	return CreateDirectoryA(folder.c_str(), NULL) || GetLastError() == ERROR_ALREADY_EXISTS ? folder : "";
+}
+
+bool twelveHourClock()
+{
+	char value[4] = "";
+	GetLocaleInfoA(LOCALE_USER_DEFAULT, LOCALE_ITIME, value, sizeof value);
+	return value[0] == '0';
+}
+
+/** Something that has to be released after use. */
+template <class T> struct Held
+{
+	T *it;
+	Held() : it(NULL) {}
+	~Held() { if (it != NULL) it->Release(); }
+	T *operator->() const { return it; }
+	T **operator&() { return &it; }
+private:
+	Held(const Held &);
+	Held &operator=(const Held &);
+};
+
+/** Asks Windows' location service (Windows 8 and later). */
+static bool askLocationService(HMODULE library, double &latitude, double &longitude)
+{
+	using namespace ABI::Windows::Devices::Geolocation;
+	using namespace ABI::Windows::Foundation;
+	static const int LONGEST_WAIT_MS = 15000, STEP_MS = 100;
+	static const wchar_t NAME[] = L"Windows.Devices.Geolocation.Geolocator";
+
+	// (looked up by name, so that the clock still starts on older Windows)
+	typedef HRESULT (WINAPI *Activate)(HSTRING, IInspectable **);
+	typedef HRESULT (WINAPI *MakeString)(PCNZWCH, UINT32, HSTRING *);
+	typedef HRESULT (WINAPI *DropString)(HSTRING);
+	const Activate activate = (Activate) (void *) GetProcAddress(library, "RoActivateInstance");
+	const MakeString makeString = (MakeString) (void *) GetProcAddress(library, "WindowsCreateString");
+	const DropString dropString = (DropString) (void *) GetProcAddress(library, "WindowsDeleteString");
+	HSTRING name = NULL;
+	if (activate == NULL || makeString == NULL || dropString == NULL
+			|| FAILED(makeString(NAME, sizeof NAME / sizeof NAME[0] - 1, &name)))
+		return false;
+
+	Held<IInspectable> object;
+	const HRESULT made = activate(name, &object);
+	dropString(name);
+	Held<IGeolocator> locator;
+	Held<IAsyncOperation<Geoposition *> > question;
+	Held<IAsyncInfo> progress;
+	if (FAILED(made) || FAILED(object->QueryInterface(IID___x_ABI_CWindows_CDevices_CGeolocation_CIGeolocator, (void **) &locator)))
+		return false;
+	locator->put_DesiredAccuracy(PositionAccuracy_High);        // (use a GPS receiver if there is one)
+	if (FAILED(locator->GetGeopositionAsync(&question))
+			|| FAILED(question->QueryInterface(IID_IAsyncInfo, (void **) &progress)))
+		return false;       // (switched off, or not allowed)
+
+	AsyncStatus status = AsyncStatus::Started;
+	for (int waited = 0; waited < LONGEST_WAIT_MS && SUCCEEDED(progress->get_Status(&status))
+			&& status == AsyncStatus::Started; waited += STEP_MS)
+		Sleep(STEP_MS);
+	if (status != AsyncStatus::Completed)
+	{
+		progress->Cancel();
+		return false;
+	}
+	Held<IGeoposition> position;
+	Held<IGeocoordinate> place;
+	return SUCCEEDED(question->GetResults(&position)) && position.it != NULL
+			&& SUCCEEDED(position->get_Coordinate(&place)) && place.it != NULL
+			&& SUCCEEDED(place->get_Latitude(&latitude)) && SUCCEEDED(place->get_Longitude(&longitude));
+}
+
+bool receiverLocation(double &latitude, double &longitude)
+{
+	typedef HRESULT (WINAPI *Start)(RO_INIT_TYPE);
+	typedef void (WINAPI *Stop)();
+	const HMODULE library = LoadLibraryA("combase.dll");
+	if (library == NULL)
+		return false;
+	const Start start = (Start) (void *) GetProcAddress(library, "RoInitialize");
+	const Stop stop = (Stop) (void *) GetProcAddress(library, "RoUninitialize");
+	if (start == NULL || stop == NULL || FAILED(start(RO_INIT_MULTITHREADED)))
+		return false;
+	const bool found = askLocationService(library, latitude, longitude);
+	stop();
+	return found;
+}
+
+std::string webPage(const std::string &site, const std::string &path)
+{
+	const std::wstring wideSite(site.begin(), site.end()), widePath(path.begin(), path.end());
+	std::string page;
+	HINTERNET session = WinHttpOpen(L"clock/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, NULL, NULL, 0);
+	HINTERNET connection = NULL, request = NULL;
+	if (session != NULL)
+	{
+		WinHttpSetTimeouts(session, 10000, 10000, 10000, 10000);
+		connection = WinHttpConnect(session, wideSite.c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
+	}
+	if (connection != NULL)
+		request = WinHttpOpenRequest(connection, L"GET", widePath.c_str(), NULL, WINHTTP_NO_REFERER,
+				WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+	if (request != NULL && WinHttpSendRequest(request, NULL, 0, NULL, 0, 0, 0)
+			&& WinHttpReceiveResponse(request, NULL))
+	{
+		DWORD status = 0, size = sizeof status;
+		WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, NULL, &status, &size, NULL);
+		char part[1024];
+		DWORD count = 0;
+		while (status == 200 && page.size() < 65536 && WinHttpReadData(request, part, sizeof part, &count) && count > 0)
+			page.append(part, count);
+	}
+	if (request != NULL)
+		WinHttpCloseHandle(request);
+	if (connection != NULL)
+		WinHttpCloseHandle(connection);
+	if (session != NULL)
+		WinHttpCloseHandle(session);
+	return page;
 }
 
 static HWND clockWindow()
@@ -150,7 +283,15 @@ bool isMaximized()
 
 #else
 
+#include <langinfo.h>
+#include <netdb.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
+#include <clocale>
+#include <cstdlib>
+#include <ctime>
 #include <GL/glx.h>
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
@@ -178,6 +319,113 @@ std::string programFolder()
 void showError(const std::string &message)
 {
 	fprintf(stderr, "%s\n", message.c_str());
+}
+
+std::string settingsFolder()
+{
+	const char *settings = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+	std::string folder;
+	if (settings != NULL && settings[0] == '/')
+		folder = settings;
+	else if (home != NULL)
+		folder = std::string(home) + "/.config";
+	else
+		return "";
+	mkdir(folder.c_str(), 0700);
+	folder += "/AnalogClock/";
+	mkdir(folder.c_str(), 0700);
+	return access(folder.c_str(), W_OK) == 0 ? folder : "";
+}
+
+bool twelveHourClock()
+{
+	setlocale(LC_TIME, "");
+	const std::string format = nl_langinfo(T_FMT);
+	return format.find("%r") != std::string::npos || format.find("%I") != std::string::npos
+			|| format.find("%l") != std::string::npos;
+}
+
+/** A number from gpsd's answer, such as  "lat":55.68  */
+static bool numberFrom(const std::string &report, const char *name, double &value)
+{
+	const size_t at = report.find(name);
+	if (at == std::string::npos)
+		return false;
+	const char *from = report.c_str() + at + std::string(name).size();
+	char *end;
+	value = strtod(from, &end);
+	return end != from;
+}
+
+bool receiverLocation(double &latitude, double &longitude)
+{
+	// gpsd looks after GPS receivers, and tells programs on the same computer
+	// what they say, one report on a line. Without gpsd this fails at once.
+	static const int LONGEST_WAIT = 15;     // seconds
+	addrinfo hints = addrinfo(), *addresses = NULL;
+	hints.ai_socktype = SOCK_STREAM;
+	if (getaddrinfo("localhost", "2947", &hints, &addresses) != 0)
+		return false;
+	int connection = -1;
+	for (addrinfo *a = addresses; a != NULL && connection < 0; a = a->ai_next)
+	{
+		connection = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+		if (connection >= 0 && connect(connection, a->ai_addr, a->ai_addrlen) != 0)
+		{
+			close(connection);
+			connection = -1;
+		}
+	}
+	freeaddrinfo(addresses);
+	if (connection < 0)
+		return false;
+
+	timeval wait = timeval();
+	wait.tv_sec = 1;
+	setsockopt(connection, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
+	const std::string ask = "?WATCH={\"enable\":true,\"json\":true}\n";
+	bool found = false, open = send(connection, ask.data(), ask.size(), MSG_NOSIGNAL) == (ssize_t) ask.size();
+	std::string text;
+	const time_t until = time(NULL) + LONGEST_WAIT;
+	while (open && !found && time(NULL) < until)
+	{
+		char part[2048];
+		const ssize_t count = recv(connection, part, sizeof part, 0);
+		if (count == 0)
+			open = false;
+		if (count > 0)
+			text.append(part, count);
+		size_t end;
+		while (!found && (end = text.find('\n')) != std::string::npos)
+		{
+			const std::string report = text.substr(0, end);
+			text.erase(0, end + 1);
+			double mode;        // 2 or 3 once it knows where it is
+			found = report.find("\"class\":\"TPV\"") != std::string::npos
+					&& numberFrom(report, "\"mode\":", mode) && mode >= 2
+					&& numberFrom(report, "\"lat\":", latitude) && numberFrom(report, "\"lon\":", longitude);
+		}
+	}
+	close(connection);
+	return found;
+}
+
+std::string webPage(const std::string &site, const std::string &path)
+{
+	// (curl or wget, whichever there is: they bring secure connections along)
+	const std::string address = "https://" + site + path;
+	const std::string command = "curl -fsS --max-time 10 '" + address + "' 2>/dev/null"
+			" || wget -q -T 10 -t 1 -O - '" + address + "' 2>/dev/null";
+	std::string page;
+	if (FILE *output = popen(command.c_str(), "r"))
+	{
+		char part[1024];
+		size_t count;
+		while (page.size() < 65536 && (count = fread(part, 1, sizeof part, output)) > 0)
+			page.append(part, count);
+		pclose(output);
+	}
+	return page;
 }
 
 void setBorder(bool border)

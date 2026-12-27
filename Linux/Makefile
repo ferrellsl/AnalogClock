@@ -1,10 +1,10 @@
 CXX = g++
-CXXFLAGS = -O2 -Wall -Wextra -std=c++11
+CXXFLAGS = -O2 -Wall -Wextra -std=c++11 -pthread
 EXECUTABLE = AnalogClock
 OUTDIR = Debug
-LDFLAGS = -lglut -lGLU -lGL -lX11 -lXext
+LDFLAGS = -lglut -lGLU -lGL -lX11 -lXext -pthread
 
-SOURCES = main.cpp Sprite.cpp ImageLoader.cpp Complications.cpp Platform.cpp
+SOURCES = main.cpp Sprite.cpp ImageLoader.cpp Complications.cpp Platform.cpp MoonTimes.cpp Location.cpp
 OBJECTS = $(addprefix $(OUTDIR)/, $(SOURCES:.cpp=.o))
 
 all: $(OUTDIR)/$(EXECUTABLE)
@@ -17,8 +17,8 @@ $(OUTDIR)/%.o: src/%.cpp $(wildcard src/*.h)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 # Checks the calendar, the hands and the moon against known dates
-test: ../tests/test_complications.cpp src/Complications.cpp src/Complications.h
-	$(CXX) $(CXXFLAGS) -Isrc ../tests/test_complications.cpp src/Complications.cpp -o $(OUTDIR)/test_complications
+test: ../tests/test_complications.cpp $(wildcard src/Complications.*) $(wildcard src/MoonTimes.*)
+	$(CXX) $(CXXFLAGS) -Isrc ../tests/test_complications.cpp src/Complications.cpp src/MoonTimes.cpp -o $(OUTDIR)/test_complications
 	./$(OUTDIR)/test_complications
 
 clean:
